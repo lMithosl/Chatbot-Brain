@@ -111,4 +111,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      console.error
+      console.error('Timeout al consultar Gemini o responder al CRM:', error.message);
+    } else {
+      console.error('Error interno en dispatch:', error);
+    }
+    return res.status(500).json({ error: error.message });
+  }
+}
