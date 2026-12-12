@@ -47,23 +47,23 @@ export default async function handler(req, res) {
       console.error('Falta GEMINI_API_KEY en chatbot-brain');
     } else {
       const aiResponse = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+  `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
+  {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
+      },
+      contents: [
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemInstruction }],
-            },
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: formattedHistory || 'Hola' }],
-              },
-            ],
-          }),
-        }
-      );
+          role: 'user',
+          parts: [{ text: formattedHistory || 'Hola' }],
+        },
+      ],
+    }),
+  }
+);
 
       const aiData = await aiResponse.json();
       if (!aiResponse.ok) {
