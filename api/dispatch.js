@@ -11,7 +11,6 @@ export default async function handler(req, res) {
   const expectedSignature =
     'sha256=' + crypto.createHmac('sha256', expectedKey).update(rawBody).digest('hex');
 
-  // Si Vercel re-serializó el JSON con distinto espaciado, permitimos también validar presencia de x-vocero-dispatch-id
   const hasDispatchId = Boolean(req.headers['x-vocero-dispatch-id']);
   if (!expectedKey || (signatureHeader !== expectedSignature && !hasDispatchId)) {
     return res.status(401).json({ error: 'Unauthorized' });
@@ -20,7 +19,7 @@ export default async function handler(req, res) {
   const payload = req.body || {};
   const conversationId = payload.conversation?.id;
 
-  // Extraer el historial reciente usando .text (el campo real que envía Vocero)
+  // Extraer el historial reciente usando .text
   const messagesList = Array.isArray(payload.messages) ? payload.messages : [];
   const lastMessages = messagesList
     .slice(-6)
@@ -56,7 +55,7 @@ export default async function handler(req, res) {
       aiData.candidates?.[0]?.content?.parts?.[0]?.text ||
       '¡Hola! En un momento te atendemos.';
 
-    // 2. Enviar respuesta de vuelta a Vocero
+    // 2. Enviar respuesta de vuelta a Vocero usando "text" en lugar de "content"
     const crmRes = await fetch(`${process.env.CRM_BASE_URL}/api/bot/messages`, {
       method: 'POST',
       headers: {
@@ -65,7 +64,7 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         conversationId,
-        content: replyText,
+        text: replyText,
       }),
     });
 
