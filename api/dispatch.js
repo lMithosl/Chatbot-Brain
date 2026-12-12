@@ -4,9 +4,9 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   const expectedKey = (process.env.BOT_API_KEY || '').trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   const signatureHeader = String(req.headers['x-vocero-signature'] || '').trim();
 
-  // Validar firma HMAC-SHA256 de Vocero
   const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
   const expectedSignature =
     'sha256=' + crypto.createHmac('sha256', expectedKey).update(rawBody).digest('hex');
@@ -18,44 +18,66 @@ export default async function handler(req, res) {
 
   const payload = req.body || {};
   const conversationId = payload.conversation?.id;
+  const contactName = payload.contact?.displayName || '';
 
-  // Extraer el historial reciente usando .text
   const messagesList = Array.isArray(payload.messages) ? payload.messages : [];
-  const lastMessages = messagesList
-    .slice(-6)
-    .map((m) => m.text || m.content || '')
+  const formattedHistory = messagesList
+    .slice(-8)
+    .map((m) => {
+      const role = m.direction === 'outbound' || m.fromMe ? 'Asistente' : 'Cliente';
+      return `${role}: ${m.text || m.content || ''}`;
+    })
     .filter(Boolean)
     .join('\n');
 
-  const userMessage = lastMessages || 'Hola';
+  const systemInstruction = [
+    'Eres un asistente virtual amable, claro y resolutivo de WhatsApp.',
+    contactName ? `El nombre del cliente es ${contactName}.` : '',
+    'Responde siempre en español de forma breve y natural.',
+    'Da seguimiento al contexto de la conversación y al final ofrece 2 o 3 opciones concretas o una pregunta guía para avanzar (por ejemplo: información de servicios/productos, precios/cotización o hablar con un asesor).',
+    'No inventes precios, políticas ni datos que no estén en la conversación.'
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  let replyText = '¡Hola! ¿En qué te puedo ayudar hoy? 1) Información general, 2) Cotización o precios, 3) Hablar con un asesor.';
 
   try {
-    // 1. Consultar a Google Gemini
-    const aiResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Eres el asistente virtual de Prueba CRM. Responde de forma amable, clara y breve al cliente basándote en sus últimos mensajes:\n\n${userMessage}`,
-                },
-              ],
+    if (!geminiKey) {
+      console.error('Falta GEMINI_API_KEY en chatbot-brain');
+    } else {
+      const aiResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemInstruction }],
             },
-          ],
-        }),
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: formattedHistory || 'Hola' }],
+              },
+            ],
+          }),
+        }
+      );
+
+      const aiData = await aiResponse.json();
+      if (!aiResponse.ok) {
+        console.error('Error de Gemini API:', aiResponse.status, JSON.stringify(aiData));
+      } else {
+        const generated = aiData.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (generated) {
+          replyText = generated;
+        } else {
+          console.warn('Gemini respondió sin texto:', JSON.stringify(aiData));
+        }
       }
-    );
+    }
 
-    const aiData = await aiResponse.json();
-    const replyText =
-      aiData.candidates?.[0]?.content?.parts?.[0]?.text ||
-      '¡Hola! En un momento te atendemos.';
-
-    // 2. Enviar respuesta de vuelta a Vocero usando "text" en lugar de "content"
     const crmRes = await fetch(`${process.env.CRM_BASE_URL}/api/bot/messages`, {
       method: 'POST',
       headers: {
