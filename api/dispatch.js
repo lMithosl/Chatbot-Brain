@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
 
+const PACE_DELAY_MS = Number(process.env.PACE_DELAY_MS || 4000);
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 14000);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
@@ -40,30 +45,36 @@ export default async function handler(req, res) {
     .filter(Boolean)
     .join(' ');
 
-  let replyText = '¡Hola! ¿En qué te puedo ayudar hoy? 1) Información general, 2) Cotización o precios, 3) Hablar con un asesor.';
+  let replyText =
+    '¡Hola! ¿En qué te puedo ayudar hoy? 1) Información general, 2) Cotización o precios, 3) Hablar con un asesor.';
 
   try {
     if (!geminiKey) {
       console.error('Falta GEMINI_API_KEY en chatbot-brain');
     } else {
+      if (PACE_DELAY_MS > 0) {
+        await sleep(PACE_DELAY_MS);
+      }
+
       const aiResponse = await fetch(
-  `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
-  {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
-      },
-      contents: [
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
         {
-          role: 'user',
-          parts: [{ text: formattedHistory || 'Hola' }],
-        },
-      ],
-    }),
-  }
-);
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemInstruction }],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: formattedHistory || 'Hola' }],
+              },
+            ],
+          }),
+        }
+      );
 
       const aiData = await aiResponse.json();
       if (!aiResponse.ok) {
@@ -84,6 +95,7 @@ export default async function handler(req, res) {
         Authorization: `Bearer ${expectedKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
         conversationId,
         text: replyText,
@@ -98,7 +110,5 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ ok: true });
   } catch (error) {
-    console.error('Error interno en dispatch:', error);
-    return res.status(500).json({ error: error.message });
-  }
-}
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      console.error
